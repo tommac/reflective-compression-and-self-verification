@@ -1,0 +1,810 @@
+\documentclass[11pt]{amsart}
+\usepackage[margin=1.2in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,array}
+\usepackage[colorlinks,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+\emergencystretch=1.5em
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{conjecture}[theorem]{Conjecture}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\code}[1]{\textup{\texttt{#1}}}
+\newcommand{\us}{\_\allowbreak}
+\newcommand{\Sub}{\operatorname{Sub}}
+\newcommand{\KE}{\mathrm{KE}}
+\newcommand{\llb}{[\![}
+\newcommand{\rrb}{]\!]}
+
+\title[Reflective Proof Compression and Self-Verification]{Reflective Proof Compression and Self-Verification: Exact $n 2^{n-1}$ Analytic Tableau Separation, Divide-and-Conquer Subformula Cuts, and Stratified Checkers in Lean 4}
+\author{Tom Maciejewski}
+\address{Independent researcher, New Jersey, USA}
+\email{tommaciejewski4@gmail.com}
+\subjclass[2020]{03F20, 03F07, 03F30, 68V20}
+\keywords{proof complexity, analytic tableaux, KE system, computational reflection, Lob's theorem, universe stratification, Lean 4}
+
+\begin{document}
+
+\begin{abstract}
+Computational reflection replaces object-level proof trees by executing a verified normalizer inside a type-theoretic kernel. We establish an exact three-tier proof-complexity separation on biconditional reassociation refutations $\Phi_n = \{T(R_n), F(L_n)\}$, where $R_n = p_0 \leftrightarrow (p_1 \leftrightarrow \dots \leftrightarrow p_{n-1})$ and $L_n = ((\dots(p_0 \leftrightarrow p_1) \leftrightarrow \dots) \leftrightarrow p_{n-1})$, together with a metamathematical stratification dichotomy for reflective checkers. First, the minimum leaf count of a closed cut-free Smullyan analytic tableau for $\Phi_n$---allowing unrestricted contraction, weakening, and rule interleaving---is $1$ for $n \in \{1,2\}$ and exactly $n 2^{n-1}$ for all $n \ge 3$, proved via compound-subformula disjointness and an untagged leaf decoder onto $2^{n-1} \times n$ twisted truth assignments. Second, in D'Agostino--Mondadori Analytic $\mathrm{KE}$ tableaux (with bivalence cuts restricted strictly to subformulas of $\{R_n, L_n\}$), prefix--suffix midpoint splitting compresses refutations to a divide-and-conquer bound $U_{\mathrm{KE}}(n)$ satisfying $U_{\mathrm{KE}}(3 \cdot 2^r) = 4^{r+1} = \frac{4}{9}n^2$ ($4$ vs.\ $12$ leaves at $n = 3$). Third, a verified sorted symmetric-difference normalizer discharges $\Phi_n$ in one kernel conversion step ($1$ step vs.\ $10{,}485{,}760$ minimum Smullyan leaves at $n = 20$) and equates normal forms symbolically for all $n$. Fourth, no consistent unstratified total checker satisfying Hilbert--Bernays--Lob derivability and diagonalization can certify its own consistency or reflection schema $\Box\varphi \to \varphi$, whereas an explicit universe-stratified checker tower is globally sound and certifies lower-level reflection and consistency at every level $u + 1$. All 25 theorems and two open conjectures are formalized in Lean~4.35.0.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+
+In dependent type theories with a definitional conversion rule---such as Coq and Lean---a
+proposition $\varphi$ can be proved either by constructing an explicit tree of object-level
+logical inferences or by \emph{computational reflection}~\cite{DavisSchwartz1979,Boutin1997,GregoireMahboubi2005}:
+reifying $\varphi$ into an inductive syntax type \code{Expr}, proving once and for all a
+soundness theorem
+\[
+  \forall e_1, e_2 : \code{Expr},\quad
+  \code{norm}(e_1) = \code{norm}(e_2) \;\Longrightarrow\;
+  \forall \sigma,\; \llb e_1 \rrb_\sigma = \llb e_2 \rrb_\sigma,
+\]
+and discharging concrete instances by a single kernel reflexivity check (\code{rfl}). This
+paradigm raises two linked mathematical problems at the boundary of propositional proof
+complexity~\cite{CookReckhow1979} and metamathematical self-reference and reflection
+progressions~\cite{Godel1931,Lob1955,Feferman1962}:
+\begin{enumerate}
+  \item \emph{Exact analytic proof compression.} On natural algebraic identities such as
+    associativity of biconditionals ($\leftrightarrow$), what is the \emph{exact} size of the
+    smallest cut-free analytic proof tree, how much compression is already achievable inside
+    strictly analytic proof systems once bounded subformula cuts (bivalence) are admitted, and
+    how does computational reflection collapse the remaining polynomial complexity to $O(1)$
+    proof-term size?
+  \item \emph{Limits of self-verifying reflection.} Once a total computable proof checker
+    $\code{check} : \code{Expr} \to \code{Cert} \to \code{Bool}$ is verified, can a single
+    unstratified reflective system internalize its own certification operator $\Box e$ and
+    certify its own reflection schema $\Box e \to e$ or consistency $\neg\Box\bot$, or is a
+    strict universe hierarchy mathematically unavoidable?
+\end{enumerate}
+
+To study the first problem without asymptotic slack, consider for each $n \ge 1$ the
+right-associated and left-associated biconditional chains over propositional atoms
+$p_0, p_1, \dots, p_{n-1}$:
+\begin{equation}\label{eq:rn-ln}
+  R_n := p_0 \leftrightarrow \bigl(p_1 \leftrightarrow (\dots \leftrightarrow p_{n-1})\dots\bigr),
+  \qquad
+  L_n := \bigl((\dots(p_0 \leftrightarrow p_1) \leftrightarrow \dots) \leftrightarrow p_{n-1}\bigr),
+\end{equation}
+and the signed refutation set $\Phi_n := \{T(R_n), F(L_n)\}$. Since Boolean equivalence is
+associative, $\Phi_n$ is unsatisfiable for every $n \ge 1$. While Urquhart~\cite{Urquhart1987}
+established exponential resolution lower bounds for Tseitin biconditional graph formulas and
+D'Agostino~\cite{DAgostino1992} and D'Agostino--Mondadori~\cite{DAgostinoMondadori1994}
+showed that Smullyan's signed analytic tableaux~\cite{Smullyan1968} suffer super-polynomial
+blow-up on equivalence tautologies relative to truth tables and the analytic-cut system $\KE$,
+determining the \emph{exact} minimum leaf count of $\Phi_n$ in cut-free Smullyan tableaux
+requires analyzing arbitrary rule interleavings in which branches decompose parts of $R_n$,
+switch to $L_n$, and re-use ancestor formulas via unrestricted contraction.
+
+\subsection*{Summary of main results}
+\begin{enumerate}
+  \item \textbf{Exact $n 2^{n-1}$ Cut-Free Smullyan Tableau Theorem
+    (Section~\ref{sec:smullyan}, Theorem~\ref{thm:smullyan}).} Allowing unrestricted formula
+    contraction, weakening, and arbitrary rule interleaving, the minimum number of closed
+    leaves in a Smullyan analytic tableau refuting $\Phi_n$ is $1$ for $n \in \{1, 2\}$ and
+    \emph{exactly} $n 2^{n-1}$ for every $n \ge 3$ ($12, 32, 80, 192, 448, 1024, \dots$). The
+    lower bound exploits the exact disjointness of compound subformulas of $R_n$ and $L_n$
+    for $n \ge 3$ (Lemma~\ref{lem:disjoint}) to construct an explicit left-invertible decoder
+    from untagged closed leaf contexts onto $\{0,1\}^{n-1} \times \{0, \dots, n-1\}$.
+  \item \textbf{Analytic $\KE$ Subformula-Cut Compression and $\frac{4}{9}n^2$ Scaling
+    (Section~\ref{sec:ke}, Theorem~\ref{thm:ke} and Proposition~\ref{prop:ke-interval}).}
+    Replacing Smullyan's branching rules by D'Agostino--Mondadori's eight linear
+    $\leftrightarrow$-elimination rules plus the Principle of Bivalence (\code{pb}) restricted
+    strictly to the analytic subformula pool $\Sub(R_n) \cup \Sub(L_n)$ reduces $n = 3$ from
+    $12$ leaves to $4$ leaves and admits a prefix--suffix divide-and-conquer bound
+    $U_{\KE}(n)$ satisfying $U_{\KE}(3 \cdot 2^r) = 4^{r+1} = \frac{4}{9}n^2$ for all
+    $r \ge 0$.
+  \item \textbf{Certified $O(1)$-Step Computational Reflection Kernel
+    (Section~\ref{sec:reflection}, Theorem~\ref{thm:reflection}).} A structurally recursive
+    sorted symmetric-difference normalizer $\code{normIff} : \code{IffForm} \to \code{Bool}
+    \times \code{List Nat}$ satisfies universal denotational soundness, discharges $\Phi_{20}$
+    ($10{,}485{,}760$ minimum Smullyan leaves) by a single kernel \code{rfl}, and maps both
+    $R_n$ and $L_n$ symbolically to $((n - 1) \bmod 2 = 1,\, [0, 1, \dots, n-1])$ for all $n$.
+  \item \textbf{Self-Reflection Stratification Dichotomy (Section~\ref{sec:dichotomy},
+    Theorem~\ref{thm:dichotomy}).} No consistent (hence no sound) unstratified total
+    certificate checker internalizing its own certification predicate $\Box$ under
+    Hilbert--Bernays--Lob conditions D1--D3, combinator $\mathrm{S}$, and diagonalization can
+    certify its own consistency $\Box\bot \to \bot$ or local reflection schema $\Box e \to e$.
+    Conversely, we construct an executable universe-stratified tower
+    $(\code{TowerExpr } u, \code{TowerCert } u, \code{towerCheck } u, \code{towerDenote } u)$
+    ($u \in \mathbb{N}$), prove global soundness for all $u$, and show that every level
+    $u + 1$ is consistent while certifying both $\code{quoteBox } e \to \code{lift } e$ for
+    all $e : \code{TowerExpr } u$ and the consistency of level $u$.
+\end{enumerate}
+
+Section~\ref{sec:conjectures} formulates two tested open conjectures on the exact optimality
+and minimum cut depth of $U_{\KE}(n)$ (Table~\ref{tab:comparison}), and
+Section~\ref{sec:lean} documents the zero-dependency Lean~4.35.0 formalization (25 audited
+theorems) and standalone Python verifier (\code{anc/verify.py}).
+
+\section{Exact $n 2^{n-1}$ Leaf Complexity of Cut-Free Smullyan Tableaux}\label{sec:smullyan}
+
+Let $\mathcal{F}_\leftrightarrow$ (\code{IffForm}) be the inductive grammar of propositional
+biconditional formulas $\varphi ::= p_k \mid \varphi_1 \leftrightarrow \varphi_2$ ($k \in
+\mathbb{N}$). Under any Boolean valuation $\sigma : \mathbb{N} \to \{\mathrm{true},
+\mathrm{false}\}$, $\llb p_k \rrb_\sigma = \sigma(k)$ and
+$\llb \varphi_1 \leftrightarrow \varphi_2 \rrb_\sigma = (\llb \varphi_1
+\rrb_\sigma = \llb \varphi_2 \rrb_\sigma)$ (\code{evalIff}). For any start
+index $i \ge 0$ and remaining step count $m \ge 0$, define $\code{rightFrom}(i, 0) := p_i$,
+$\code{rightFrom}(i, m + 1) := p_i \leftrightarrow \code{rightFrom}(i + 1, m)$,
+$\code{leftPrefix}(0) := p_0$, and $\code{leftPrefix}(m + 1) := \code{leftPrefix}(m)
+\leftrightarrow p_{m+1}$, so that $R_n = \code{rightFrom}(0, n - 1)$ and $L_n =
+\code{leftPrefix}(n - 1)$ for $n = m + 1$. Associativity of Boolean equality yields
+$\llb R_n \rrb_\sigma = \llb L_n \rrb_\sigma$ for all $\sigma$ and
+$n \ge 1$ (\code{eval\us rightFrom\us eq\us leftPrefix}).
+
+\begin{definition}[Cut-free Smullyan signed analytic tableaux]\label{def:smullyan}
+A \emph{signed formula} is a pair $(s, \varphi) \in \{\mathrm{true}, \mathrm{false}\} \times
+\mathcal{F}_\leftrightarrow$, written $T(\varphi)$ for $(\mathrm{true}, \varphi)$ and
+$F(\varphi)$ for $(\mathrm{false}, \varphi)$. A \emph{closed Smullyan tableau} $\mathcal{T}$
+for a finite list (context) $\Gamma$ of signed formulas (\code{SmullyanTableau}) is generated
+inductively by three rules:
+\begin{enumerate}
+  \item \textbf{Closure} (\code{close}): if $T(\psi) \in \Gamma$ and $F(\psi) \in \Gamma$ for
+    some formula $\psi \in \mathcal{F}_\leftrightarrow$, $\Gamma$ closes immediately with leaf
+    count $\operatorname{leaves}(\mathcal{T}) = 1$;
+  \item \textbf{$T$-biconditional split} (\code{splitT}): if $T(\alpha \leftrightarrow \beta)
+    \in \Gamma$, branch into left context $T(\alpha), T(\beta), \Gamma$ and right context
+    $F(\alpha), F(\beta), \Gamma$;
+  \item \textbf{$F$-biconditional split} (\code{splitF}): if $F(\alpha \leftrightarrow \beta)
+    \in \Gamma$, branch into left context $T(\alpha), F(\beta), \Gamma$ and right context
+    $F(\alpha), T(\beta), \Gamma$;
+\end{enumerate}
+with $\operatorname{leaves}(\mathcal{T}) := \operatorname{leaves}(\mathcal{T}_{\mathrm{L}}) +
+\operatorname{leaves}(\mathcal{T}_{\mathrm{R}})$ at each binary split (\code{leafCount}).
+\end{definition}
+
+Because the full parent context $\Gamma$ is retained on both child branches,
+Definition~\ref{def:smullyan} permits unrestricted contraction (re-expanding any signed
+formula arbitrarily often), weakening, non-atomic closure on arbitrary compound formulas
+$\psi$, and arbitrary adaptive rule orderings. By structural induction on $\mathcal{T}$, no
+valuation $\sigma$ can satisfy every signed formula in $\Gamma$ (\code{smullyan\us sound}).
+
+\begin{lemma}[Compound subformula disjointness for $n \ge 3$]\label{lem:disjoint}
+For every $n \ge 3$, no compound formula $\alpha \leftrightarrow \beta \in
+\mathcal{F}_\leftrightarrow$ belongs simultaneously to $\Sub(R_n)$ and $\Sub(L_n)$.
+\end{lemma}
+
+\begin{proof}
+Every compound subformula of $R_n$ has the form $\code{rightFrom}(i, r + 1) = p_i
+\leftrightarrow \code{rightFrom}(i + 1, r)$ with $r \ge 0$ and $i + r + 2 = n$, whereas every
+compound subformula of $L_n$ has the form $\code{leftPrefix}(j + 1) = \code{leftPrefix}(j)
+\leftrightarrow p_{j+1}$ with $0 \le j \le n - 2$. If $\alpha \leftrightarrow \beta$ has both
+forms, comparing left children gives $\code{leftPrefix}(j) = p_i$, which forces $j = 0$ and
+$i = 0$ because $\code{leftPrefix}(j)$ is compound for $j \ge 1$. Then $r + 2 = n \ge 3$ gives
+$r \ge 1$, so $\code{rightFrom}(1, r)$ is compound, contradicting $\beta = p_{j+1} = p_1$
+(\code{not\us both\us rsub\us lsub\us compound}).
+\end{proof}
+
+\begin{theorem}[Exact $n 2^{n-1}$ cut-free Smullyan leaf complexity]\label{thm:smullyan}
+Let $\Phi_n = [T(R_n), F(L_n)]$ for $n \ge 1$.
+\begin{enumerate}
+  \item \emph{Degenerate cases ($n = 1, 2$).} For $n = 1$ ($R_1 = L_1 = p_0$) and $n = 2$
+    ($R_2 = L_2 = p_0 \leftrightarrow p_1$), $\Phi_n$ closes immediately at the root in $1$
+    leaf (\code{leafCount\us n1\us n2}).
+  \item \emph{Exact upper bound ($n \ge 1$).} For every $n \ge 1$, there exists an explicit
+    closed Smullyan tableau for $\Phi_n$ with exactly $n 2^{n-1}$ leaves
+    (\code{smullyan\us upper\us bound\us exact}).
+  \item \emph{Exact lower bound ($n \ge 3$).} For every $n \ge 3$ and every closed Smullyan
+    tableau $\mathcal{T}$ for $\Phi_n$,
+    \begin{equation}\label{eq:smullyan-lb}
+      \operatorname{leaves}(\mathcal{T}) \;\ge\; n 2^{n-1}.
+    \end{equation}
+    Consequently, for all $n \ge 3$, the minimum leaf count over all closed Smullyan tableaux
+    for $\Phi_n$ is \emph{exactly} $n 2^{n-1}$ (\code{smullyan\us lower\us bound\us exact},
+    \code{smullyan\us exact\us min\us leaves}).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Part~(1) is immediate because $R_1 = L_1$ and $R_2 = L_2$ allow root closure (\code{close}).
+
+For part~(2), let $n = m + 1$. We build $\mathcal{T}$ in two stages. In Stage~1
+(\code{expandRightThenClose}), we decompose $T(R_n) = T(\code{rightFrom}(0, m))$ top-down for
+$m$ levels without touching $F(L_n)$. At level $0 \le t < m$, each active branch carries a
+signed tail $(s_t, \code{rightFrom}(t, m - t))$ and prefix literals $(\sigma(0), p_0), \dots,
+(\sigma(t - 1), p_{t-1})$; applying \code{splitT} or \code{splitF} on $\code{rightFrom}(t, m -
+t) = p_t \leftrightarrow \code{rightFrom}(t + 1, m - t - 1)$ splits into the two sign pairs
+$(\sigma(t), s_{t+1})$ satisfying $(\sigma(t) = s_{t+1}) = s_t$. After $m$ levels there are
+$2^m$ open branches, in bijection with truth assignments $\sigma$ satisfying
+$\llb R_n \rrb_\sigma = \mathrm{true}$, and each branch contains all $m + 1$
+signed literals $(\sigma(k), p_k)$ ($0 \le k \le m$) together with $F(L_n)$.
+
+In Stage~2 (\code{closeLeftAgainstEnv}), fix any Stage-1 branch $\sigma$. Since
+$\llb L_n \rrb_\sigma = \llb R_n \rrb_\sigma = \mathrm{true}$, any
+signed prefix $(s_L, \code{leftPrefix}(k))$ satisfying $\llb \code{leftPrefix}(k)
+\rrb_\sigma = \neg s_L$ closes in $k + 1$ leaves by induction on $k$: for $k = 0$,
+$(s_L, p_0)$ directly contradicts $(\sigma(0), p_0)$ ($1$ leaf); for $k = r + 1$, splitting
+$(s_L, \code{leftPrefix}(r) \leftrightarrow p_{r+1})$ produces one child carrying
+$(\neg\sigma(r + 1), p_{r+1})$---which closes immediately in $1$ leaf against $(\sigma(r + 1),
+p_{r+1})$---and one child carrying $(s_L', \code{leftPrefix}(r))$ with $\llb
+\code{leftPrefix}(r) \rrb_\sigma = \neg s_L'$, which closes in $r + 1$ leaves by the
+induction hypothesis. Summing $(r + 1) + 1 = r + 2$ down to $k = m$ gives $m + 1 = n$ closed
+leaves per Stage-1 branch, hence $n 2^m = n 2^{n-1}$ leaves overall.
+
+For part~(3), let $n = r + 3 \ge 3$ and let $\mathcal{T}$ be an arbitrary closed Smullyan
+tableau for $\Phi_n$. Let $\mathcal{L}(\mathcal{T})$ (\code{leafContexts T}) be the list of
+full signed contexts at the $\operatorname{leaves}(\mathcal{T})$ closed leaves of
+$\mathcal{T}$. For each bitlist $u = (u_0, \dots, u_{n-2}) \in \{\mathrm{true},
+\mathrm{false}\}^{n-1}$ and each index $i \in \{0, \dots, n - 1\}$, define the \emph{twisted
+assignment pair} $(\sigma_R, \sigma_L)$ by:
+\begin{itemize}
+  \item $\sigma_R(j) := u_j$ for $0 \le j \le n - 2$, and $\sigma_R(n - 1) :=
+    \llb \code{rightFrom}(0, n - 2) \rrb_u$, so that $\llb R_n
+    \rrb_{\sigma_R} = \mathrm{true}$ (\code{evenEnvOfBits\us eval\us true});
+  \item $\sigma_L := \sigma_R^{(i)}$, agreeing with $\sigma_R$ at every $j \neq i$ and
+    setting $\sigma_L(i) := \neg\sigma_R(i)$. Flipping a single variable in $L_n$ negates its
+    truth value (\code{evalIff\us leftPrefix\us flip}), so $\llb L_n
+    \rrb_{\sigma_L} = \neg \llb R_n \rrb_{\sigma_R} = \mathrm{false}$.
+\end{itemize}
+
+Say that a branch context $\Gamma$ satisfies the \emph{dual coverage invariant}
+$\operatorname{BranchInv}_n(\sigma_R, \sigma_L, \Gamma)$ if every $(s, \varphi) \in \Gamma$
+satisfies either:
+\begin{enumerate}
+  \item[(R)] $\varphi \in \Sub(R_n)$, $\llb \varphi \rrb_{\sigma_R} = s$, and all
+    prefix literals above $\varphi$ in $R_n$ belong to $\Gamma$: if $\varphi = p_k$ then
+    $(\sigma_R(j), p_j) \in \Gamma$ for all $0 \le j \le k$, while if $\varphi =
+    \code{rightFrom}(k, \ell)$ ($\ell \ge 1$) then $(\sigma_R(j), p_j) \in \Gamma$ for all
+    $0 \le j < k$ (\code{RFormulaInv}); or
+  \item[(L)] $\varphi \in \Sub(L_n)$, $\llb \varphi \rrb_{\sigma_L} = s$, and all
+    suffix literals above $\varphi$ in $L_n$ belong to $\Gamma$: if $\varphi = p_k$ then
+    $(\sigma_L(j), p_j) \in \Gamma$ for all $k \le j < n$, while if $\varphi =
+    \code{leftPrefix}(k)$ ($1 \le k < n$) then $(\sigma_L(j), p_j) \in \Gamma$ for all
+    $k < j < n$ (\code{LFormulaInv}).
+\end{enumerate}
+At the root $\Phi_n = [T(R_n), F(L_n)]$, $T(R_n)$ satisfies~(R) vacuously ($k = 0$) and
+$F(L_n)$ satisfies~(L) vacuously ($k = n - 1$). At any binary split node decomposing
+$(s, \alpha \leftrightarrow \beta) \in \Gamma$, if $(s, \alpha \leftrightarrow \beta)$
+satisfies~(R), we route to the unique child branch whose new signs match $(\llb \alpha
+\rrb_{\sigma_R}, \llb \beta \rrb_{\sigma_R})$: because $\alpha = p_k$
+exposes the next prefix literal $(\sigma_R(k), p_k)$ before advancing to $\beta =
+\code{rightFrom}(k + 1, \ell - 1)$, both new formulas satisfy~(R) (\code{step\us rFormulaInv}).
+Symmetrically, if $(s, \alpha \leftrightarrow \beta)$ satisfies~(L), routing according to
+$\sigma_L$ exposes $(\sigma_L(k), p_k)$ on the right child of $\code{leftPrefix}(k - 1)
+\leftrightarrow p_k$ and preserves~(L) (\code{step\us lFormulaInv}). By structural induction
+on $\mathcal{T}$, routing terminates at a closed leaf context $\Gamma_{u,i} \in
+\mathcal{L}(\mathcal{T})$ satisfying $\operatorname{BranchInv}_n(\sigma_R, \sigma_L,
+\Gamma_{u,i})$ and containing both $T(\psi)$ and $F(\psi)$ for some $\psi$
+(\code{route\us to\us sound\us closed\us leaf}).
+
+We now prove that $(u, i)$ is uniquely computable from the \emph{untagged} leaf context
+$\Gamma_{u,i}$ alone, via an explicit total decoder $\operatorname{Dec}_n :
+\operatorname{List}(\code{SignedForm}) \to \{0,1\}^{n-1} \times \{0, \dots, n - 1\}$
+(\code{decodePair}):
+\begin{enumerate}
+  \item \emph{Recovering $i$.} In $\Gamma_{u,i}$, $T(\psi)$ and $F(\psi)$ cannot both
+    satisfy~(R) (since $\llb \psi \rrb_{\sigma_R}$ cannot be both $\mathrm{true}$
+    and $\mathrm{false}$) and cannot both satisfy~(L). Hence one satisfies~(R) and the other
+    satisfies~(L), so $\psi \in \Sub(R_n) \cap \Sub(L_n)$. Since $n \ge 3$,
+    Lemma~\ref{lem:disjoint} forces $\psi = p_k$ for some $0 \le k < n$, and opposite truth
+    values force $\sigma_R(k) \neq \sigma_L(k)$, hence $k = i$. Conversely, for every $k \neq
+    i$, $\sigma_R(k) = \sigma_L(k)$, so every atomic formula $(s, p_k) \in \Gamma_{u,i}$ has
+    $s = \sigma_R(k)$ and $p_k$ cannot appear with both signs. Thus $i$ is the unique index in
+    $\{0, \dots, n - 1\}$ with both $T(p_i) \in \Gamma_{u,i}$ and $F(p_i) \in \Gamma_{u,i}$
+    (\code{decodeFlippedIdx\us eq\us unique}).
+  \item \emph{Recovering $\sigma_R(j)$ for all $j \neq i$.} Because one of $\{T(p_i),
+    F(p_i)\}$ satisfies~(R) in $\Gamma_{u,i}$, its prefix coverage guarantees $(\sigma_R(j),
+    p_j) \in \Gamma_{u,i}$ for all $0 \le j \le i$. Because the opposite-signed literal at
+    $p_i$ satisfies~(L) in $\Gamma_{u,i}$, its suffix coverage guarantees $(\sigma_L(j), p_j)
+    \in \Gamma_{u,i}$ for all $i \le j < n$. For every $j \neq i$, $\sigma_L(j) = \sigma_R(j)$
+    and $p_j$ appears with only one sign in $\Gamma_{u,i}$, so $\sigma_R(j) = \mathrm{true}$ if
+    and only if $T(p_j) \in \Gamma_{u,i}$.
+  \item \emph{Recovering $\sigma_R(i)$ and $u$.} With $\sigma_R(j)$ known for all $j \neq i$,
+    testing whether setting index $i \mapsto \mathrm{true}$ makes $R_n$ evaluate to
+    $\mathrm{true}$ uniquely determines $\sigma_R(i)$ (as $\sigma_R$ evaluates $R_n$ to
+    $\mathrm{true}$ whereas $\sigma_L = \sigma_R^{(i)}$ evaluates $R_n$ to $\mathrm{false}$).
+    Reading off the first $n - 1$ bits recovers $u$
+    (\code{decodePair\us reconstructs\us at\us routed\us leaf}).
+\end{enumerate}
+Consequently, every one of the $n 2^{n-1}$ distinct pairs $(u, i)$ belongs to the image list
+$\operatorname{map}(\operatorname{Dec}_n, \mathcal{L}(\mathcal{T}))$, which has length
+$|\mathcal{L}(\mathcal{T})| = \operatorname{leaves}(\mathcal{T})$. By the finite duplicate-free
+pigeonhole principle (\code{nodup\us subset\us length\us le}),
+$\operatorname{leaves}(\mathcal{T}) \ge n 2^{n-1}$.
+\end{proof}
+
+\section{Analytic $\KE$ Subformula Cuts and Quadratic $\frac{4}{9}n^2$ Scaling}\label{sec:ke}
+
+Theorem~\ref{thm:smullyan} shows that cut-free Smullyan tableaux pay an exponential price
+because branching on $T(\alpha \leftrightarrow \beta)$ guesses both $(\alpha, \beta) =
+(\mathrm{true}, \mathrm{true})$ and $(\mathrm{false}, \mathrm{false})$ simultaneously even when
+one side is not yet constrained. D'Agostino and Mondadori~\cite{DAgostinoMondadori1994}
+reformulated classical tableau search as the calculus $\KE$, replacing branching connective
+rules by \emph{linear} elimination rules and concentrating all branching into a single rule,
+the \emph{Principle of Bivalence} (\code{pb}), which splits on $T(\chi)$ versus $F(\chi)$ for a
+chosen cut formula $\chi$. When $\chi$ is restricted to subformulas of the input context,
+$\KE$ remains \emph{strictly analytic}: no external definitions or extension variables can be
+invented.
+
+\begin{definition}[Analytic $\KE$ tableaux for $\mathcal{F}_\leftrightarrow$]\label{def:ke}
+Given an allowed cut-formula predicate $\mathcal{P} \subseteq \mathcal{F}_\leftrightarrow$, an
+\emph{Analytic $\KE$ tableau} (\code{KETableau}) for a signed context $\Gamma$ is generated by:
+\begin{enumerate}
+  \item \textbf{Closure} (\code{close}): $T(\psi) \in \Gamma$ and $F(\psi) \in \Gamma$
+    ($1$ leaf);
+  \item \textbf{Eight linear $\leftrightarrow$-elimination rules} (\code{eTT\us L},
+    \code{eTF\us L}, \code{eTT\us R}, \code{eTF\us R}, \code{eFT\us L}, \code{eFF\us L},
+    \code{eFT\us R}, \code{eFF\us R}): from $(s_1, \alpha \leftrightarrow \beta) \in \Gamma$
+    and $(s_2, \alpha) \in \Gamma$ (respectively $(s_2, \beta) \in \Gamma$), extend $\Gamma$
+    without branching by $((s_1 = s_2), \beta)$ (respectively $((s_1 = s_2), \alpha)$),
+    preserving leaf count;
+  \item \textbf{Analytic Principle of Bivalence} (\code{pb}): for any $\chi \in \mathcal{P}$,
+    branch into $T(\chi), \Gamma$ and $F(\chi), \Gamma$, summing the child leaf counts
+    (\code{keLeafCount}).
+\end{enumerate}
+For $\Phi_n = [T(R_n), F(L_n)]$ ($n = m + 1$), the \emph{analytic subformula pool} is
+$\mathcal{P}_n := \Sub(R_n) \cup \Sub(L_n)$ (\code{AnalyticPool m}).
+\end{definition}
+
+Define the balanced divide-and-conquer sequence $U_{\KE} : \mathbb{N} \to \mathbb{N}$
+(\code{keMidpointBound}) by $U_{\KE}(0) = U_{\KE}(1) = 1$, $U_{\KE}(2) = 2$, $U_{\KE}(3) = 4$,
+and for all $n \ge 4$:
+\begin{equation}\label{eq:ke-rec}
+  U_{\KE}(n) \;:=\;
+  2\Bigl(U_{\KE}\bigl(\lfloor n/2 \rfloor\bigr) + U_{\KE}\bigl(n - \lfloor n/2 \rfloor\bigr)\Bigr).
+\end{equation}
+For $n = 3, 4, 5, 6, 7, 8, 12, 20$, equation~\eqref{eq:ke-rec} yields
+$U_{\KE}(n) = 4, 8, 12, 16, 24, 32, 64, 192$.
+
+\begin{theorem}[Machine-checked Analytic $\KE$ soundness, $n=3$ separation, and $\frac{4}{9}n^2$ law]\label{thm:ke}
+\leavevmode
+\begin{enumerate}
+  \item \emph{Soundness.} For every cut pool $\mathcal{P}$ and context $\Gamma$, if a closed
+    $\KE$ tableau $\mathcal{T}$ exists for $\Gamma$, no Boolean valuation satisfies $\Gamma$
+    (\code{ke\us sound}).
+  \item \emph{Strict separation at $n = 3$.} There is an explicit Analytic $\KE$ tableau
+    $\mathcal{T}_3$ for $\Phi_3$ using only $\mathcal{P}_3$ with $\operatorname{leaves}_{\KE}
+    (\mathcal{T}_3) = 4 = U_{\KE}(3)$, strictly smaller than $\operatorname{leaves}(\mathcal{T})
+    \ge 12$ for every cut-free Smullyan tableau $\mathcal{T}$ for $\Phi_3$
+    (\code{keTableauN3\us leafCount\us lt\us smullyan}).
+  \item \emph{Exact quadratic closed form.} Along $n_r = 3 \cdot 2^r$ ($r \ge 0$),
+    \begin{equation}\label{eq:ke-quad}
+      U_{\KE}(3 \cdot 2^r) \;=\; 4^{r+1} \;=\; \frac{4}{9}\,n_r^2
+    \end{equation}
+    (\code{keMidpointBound\us three\us pow\us two}).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Part~(1) holds by structural induction on $\mathcal{T}$: each linear rule preserves every
+satisfying valuation $\sigma$, and \code{pb} covers the two possible values of
+$\llb \chi \rrb_\sigma$. For part~(2), cutting on $p_0 \in \mathcal{P}_3$
+propagates $T(R_3)$ linearly to a signed copy of $p_1 \leftrightarrow p_2$; cutting next on
+$p_1 \in \mathcal{P}_3$ on each branch determines $p_2$, propagates upward into $F((p_0
+\leftrightarrow p_1) \leftrightarrow p_2)$ to determine $p_0 \leftrightarrow p_1$, and
+propagates $p_0$ to yield the opposite sign on $p_1$ across all $4$ leaves
+(\code{keTableauN3}), whereas $\operatorname{leaves}(\mathcal{T}) \ge 3 \cdot 2^2 = 12$ by
+Theorem~\ref{thm:smullyan}(3). For part~(3), $U_{\KE}(3 \cdot 2^0) = U_{\KE}(3) = 4 = 4^1$, and
+for $r + 1$, $3 \cdot 2^{r+1} \ge 6 \ge 4$ has $\lfloor n_{r+1}/2 \rfloor = n_r = n_{r+1} -
+n_r$, so $U_{\KE}(n_{r+1}) = 2(4^{r+1} + 4^{r+1}) = 4^{r+2}$.
+\end{proof}
+
+Because $\mathcal{P}_n = \Sub(R_n) \cup \Sub(L_n)$ contains only \emph{prefixes}
+$L_{k+1} = p_0 \leftrightarrow \dots \leftrightarrow p_k$ and \emph{suffixes}
+$R_{[k, n-1]} := \code{rightFrom}(k, n - 1 - k)$---and contains \emph{no} interior interval
+formulas $p_a \leftrightarrow \dots \leftrightarrow p_b$ for $0 < a < b < n - 1$---it is not
+obvious a priori that Analytic $\KE$ can execute recursive midpoint splitting on interior
+sub-intervals. We prove next that a four-boundary parity invariant achieves $U_{\KE}(n)$ leaves
+for all $n \ge 3$ using strictly $\mathcal{P}_n$.
+
+\begin{proposition}[General prefix--suffix Analytic $\KE$ upper bound]\label{prop:ke-interval}
+For every $n \ge 3$, there exists a closed Analytic $\KE$ tableau for $\Phi_n$ with cut pool
+$\mathcal{P}_n = \Sub(R_n) \cup \Sub(L_n)$ having at most $U_{\KE}(n)$ closed leaves.
+\end{proposition}
+
+\begin{proof}
+Fix $n \ge 3$; for $1 \le k \le n$ write $\Lambda_k := \code{leftPrefix}(k - 1)$ ($\Lambda_n =
+L_n$), and for $0 \le k < n$ write $\Upsilon_k := \code{rightFrom}(k, n - 1 - k)$ ($\Upsilon_0 = R_n$).
+Say that an interval $[a, b] \subseteq \{0, \dots, n - 1\}$ of length $\ell = b - a + 1 \ge 1$
+is \emph{parity-mismatched} in a context $\Gamma$ if $\Gamma$ contains:
+\begin{itemize}
+  \item if $a > 0$, a signed prefix $(s_L, \Lambda_a)$, else we set $s_L := \mathrm{true}$;
+  \item a signed prefix $(s_L', \Lambda_{b+1})$;
+  \item a signed suffix $(s_R, \Upsilon_a)$;
+  \item if $b < n - 1$, a signed suffix $(s_R', \Upsilon_{b+1})$, else we set $s_R' :=
+    \mathrm{true}$;
+\end{itemize}
+such that the implied interval parities disagree: $(s_L = s_L') \neq (s_R = s_R')$. At the
+root $\Phi_n = [T(\Upsilon_0), F(\Lambda_n)]$, the full interval $[0, n - 1]$ ($\ell = n$) is
+parity-mismatched because $(\mathrm{true} = \mathrm{false}) = \mathrm{false} \neq \mathrm{true}
+= (\mathrm{true} = \mathrm{true})$. We prove by strong induction on $\ell \ge 1$ that every
+parity-mismatched interval $[a, b]$ closes in Analytic $\KE$ (cutting only on $\mathcal{P}_n$)
+within $U_{\KE}(\ell)$ leaves:
+\begin{itemize}
+  \item \emph{$\ell = 1$ ($a = b$):} Linear elimination between $(s_L, \Lambda_a)$ and
+    $(s_L', \Lambda_{a+1} = \Lambda_a \leftrightarrow p_a)$ (or directly $(s_L', \Lambda_1 =
+    p_0)$ if $a = 0$) yields $((s_L = s_L'), p_a)$. Symmetrically, linear elimination between
+    $(s_R, \Upsilon_a = p_a \leftrightarrow \Upsilon_{a+1})$ and $(s_R', \Upsilon_{a+1})$ (or directly
+    $(s_R, \Upsilon_{n-1} = p_{n-1})$ if $a = n - 1$) yields $((s_R = s_R'), p_a)$. Since
+    $(s_L = s_L') \neq (s_R = s_R')$, $\Gamma$ closes immediately in $1 = U_{\KE}(1)$ leaf.
+  \item \emph{$\ell = 2$ ($b = a + 1$):} Apply \code{pb} once on $\Lambda_{a+1} \in
+    \Sub(L_n)$. On each child branch $(t, \Lambda_{a+1})$, $[a, a]$ and $[a + 1, a + 1]$ have
+    $L$-parities $\delta_1^L = (s_L = t)$ and $\delta_2^L = (t = s_L')$. Propagating
+    $(\delta_1^L, p_a)$ through $(s_R, p_a \leftrightarrow \Upsilon_{a+1})$ produces
+    $((\delta_1^L = s_R), \Upsilon_{a+1})$ without branching, reducing $[a + 1, a + 1]$ to the
+    $\ell = 1$ case with mismatched parities $\delta_2^L \neq ((\delta_1^L = s_R) = s_R')$.
+    Both branches close in $1$ leaf, giving $2 = U_{\KE}(2)$ leaves.
+  \item \emph{$\ell = 3$ ($b = a + 2$):} Apply \code{pb} on $\Lambda_{a+1} \in \Sub(L_n)$ and
+    then on $\Lambda_{a+2} \in \Sub(L_n)$ ($4$ branches). On each branch, linear $\Lambda$-steps
+    extract signed literals for $p_a$, $p_{a+1}$, and $p_{a+2}$; propagating $p_a$ and
+    $p_{a+1}$ down $(s_R, \Upsilon_a)$ and $\Upsilon_{a+1}$ yields a sign on $\Upsilon_{a+2}$ reducing
+    $[a + 2, a + 2]$ to $\ell = 1$, closing all $4 = U_{\KE}(3)$ branches.
+  \item \emph{$\ell \ge 4$:} Set $q := \lfloor \ell/2 \rfloor$ ($2 \le q \le \ell - 2$) and
+    $m := a + q - 1$, splitting $[a, b]$ into $[a, m]$ (length $q$) and $[m + 1, b]$ (length
+    $\ell - q$). Apply \code{pb} on $\Lambda_{m+1} \in \Sub(L_n)$, and on both children apply
+    \code{pb} on $\Upsilon_{m+1} \in \Sub(R_n)$, yielding four branches indexed by $(t_L, t_R) \in
+    \{\mathrm{true}, \mathrm{false}\}^2$. On branch $(t_L, t_R)$, let $\Delta_1^L := (s_L =
+    t_L)$, $\Delta_2^L := (t_L = s_L')$, $\Delta_1^R := (s_R = t_R)$, and $\Delta_2^R :=
+    (t_R = s_R')$. Because $(\Delta_1^L = \Delta_2^L) = (s_L = s_L') \neq (s_R = s_R') =
+    (\Delta_1^R = \Delta_2^R)$, for each fixed $t_L \in \{\mathrm{true}, \mathrm{false}\}$ one
+    choice of $t_R$ satisfies $\Delta_1^L \neq \Delta_1^R$---making $[a, m]$ parity-mismatched
+    and closing in $U_{\KE}(q)$ leaves by the induction hypothesis---while the opposite choice
+    of $t_R$ satisfies $\Delta_2^L \neq \Delta_2^R$, making $[m + 1, b]$ parity-mismatched and
+    closing in $U_{\KE}(\ell - q)$ leaves. Summing over $t_L \in \{\mathrm{true},
+    \mathrm{false}\}$ yields $2(U_{\KE}(q) + U_{\KE}(\ell - q)) = U_{\KE}(\ell)$ leaves. \qedhere
+\end{itemize}
+\end{proof}
+
+\section{Certified $O(1)$-Step Computational Reflection Kernel}\label{sec:reflection}
+
+Over $\mathbb{F}_2$, Boolean equivalence $a \leftrightarrow b$ equals $1 \oplus a \oplus b$, so
+every formula $e \in \mathcal{F}_\leftrightarrow$ denotes an affine parity functional of its
+odd-multiplicity variables. To make this normalizer reduce natively under Lean's kernel
+definitional equality (\code{rfl}) without well-founded recursion overhead, we define
+single-element sorted XOR-insertion $\code{insertXor}(x, ys)$ using primitive Boolean
+comparison \code{Nat.ble}, fold it into $\code{symDiffSorted}(xs, ys)$, and define
+$\code{normIff} : \code{IffForm} \to \code{Bool} \times \code{List Nat}$ by:
+\begin{equation}\label{eq:normiff}
+  \code{normIff}(p_k) := (\mathrm{false}, [k]),
+  \qquad
+  \code{normIff}(e_1 \leftrightarrow e_2) :=
+  \bigl((p_1 = p_2),\, \code{symDiffSorted}(V_1, V_2)\bigr),
+\end{equation}
+where $(p_i, V_i) = \code{normIff}(e_i)$. Writing $\bigoplus_\sigma V$ (\code{evalXorList})
+for the Boolean exclusive-OR of $\sigma(k)$ across $k \in V$, we obtain our third main theorem.
+
+\begin{theorem}[Computational reflection soundness and symbolic collapse]\label{thm:reflection}
+\leavevmode
+\begin{enumerate}
+  \item \emph{Denotational soundness and reflection rule.} For every valuation $\sigma$ and
+    formula $e \in \mathcal{F}_\leftrightarrow$ with $\code{normIff}(e) = (p, V)$,
+    $\llb e \rrb_\sigma = p \oplus \bigoplus_\sigma V$ (\code{normIff\us denote}).
+    Consequently, for all $e_1, e_2 \in \mathcal{F}_\leftrightarrow$,
+    \begin{equation}\label{eq:reflect-rule}
+      \code{normIff}(e_1) = \code{normIff}(e_2)
+      \;\Longrightarrow\;
+      \forall \sigma,\; \llb e_1 \rrb_\sigma = \llb e_2 \rrb_\sigma
+    \end{equation}
+    (\code{reflect\us iff\us eq}).
+  \item \emph{Single-step kernel separation at $n = 20$.} Applying~\eqref{eq:reflect-rule} with
+    certificate \code{rfl} proves $\forall \sigma,\, \llb R_{20} \rrb_\sigma =
+    \llb L_{20} \rrb_\sigma$ in one kernel conversion check, whereas every closed
+    cut-free Smullyan tableau for $\Phi_{20}$ has at least $20 \cdot 2^{19} = 10{,}485{,}760$
+    leaves (\code{reflected\us associativity\us n20}).
+  \item \emph{Symbolic normal-form identity for all $n$.} For every $n = m + 1 \ge 1$,
+    \begin{equation}\label{eq:norm-all-n}
+      \code{normIff}(R_n) \;=\; \code{normIff}(L_n) \;=\;
+      \bigl((m \bmod 2 = 1),\, [0, 1, \dots, m]\bigr)
+    \end{equation}
+    (\code{normIff\us right\us eq\us left}).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For~(1), structural induction on $ys$ shows $\bigoplus_\sigma \code{insertXor}(x, ys) =
+\sigma(x) \oplus \bigoplus_\sigma ys$ (cancelling equal indices via $b \oplus b =
+\mathrm{false}$), hence $\bigoplus_\sigma \code{symDiffSorted}(V_1, V_2) =
+(\bigoplus_\sigma V_1) \oplus (\bigoplus_\sigma V_2)$ (\code{evalXorList\us symDiff}). Using
+ the Boolean identity $((p_1 \oplus x_1) = (p_2 \oplus x_2)) = (p_1 = p_2) \oplus (x_1 \oplus
+x_2)$ (\code{beq\us bxor\us decomp}), induction on $e$ proves $\llb e \rrb_\sigma =
+p \oplus \bigoplus_\sigma V$, from which~\eqref{eq:reflect-rule} follows by rewriting. Part~(2)
+combines \code{reflect\us iff\us eq} applied to \code{rfl} at $m = 19$ with
+Theorem~\ref{thm:smullyan}(3) at $r = 17$. Part~(3) follows by induction on $m$, prepending $s$
+to $[s + 1, \dots, m]$ for $\code{rightFrom}$ (\code{symDiffSorted\us singleton\us head}) and
+appending $m$ to $[0, \dots, m - 1]$ for $\code{leftPrefix}$
+(\code{symDiffSorted\us snoc\us tail}).
+\end{proof}
+
+\section{The Self-Reflection Stratification Dichotomy}\label{sec:dichotomy}
+
+Theorem~\ref{thm:reflection} relies on an \emph{ambient} metatheory (Lean's kernel) proving
+the soundness of \code{normIff}. Suppose we attempt to make a total executable certificate
+checker $\code{check} : \code{Expr} \to \code{Cert} \to \code{Bool}$ completely
+\emph{self-verifying} without universe stratification, by including its own certification
+modality $\code{boxE} : \code{Expr} \to \code{Expr}$ inside \code{Expr}.
+
+\begin{definition}[Unstratified self-reflective checker]\label{def:unstratified}
+An \emph{unstratified self-reflective checker} $\mathcal{S}$
+(\code{UnstratifiedReflectiveChecker}) consists of types $\code{Expr}, \code{Cert}$, syntax
+constructors $\bot, (\to), \Box$ on \code{Expr}, a total Boolean checker $\code{check} :
+\code{Expr} \to \code{Cert} \to \code{Bool}$ inducing the predicate
+$\operatorname{Cert}_{\mathcal{S}}(e) :\Leftrightarrow \exists c : \code{Cert},\,
+\code{check}(e, c) = \mathrm{true}$ (\code{Certified}), and a denotation $\llb \cdot
+\rrb : \code{Expr} \to \code{Prop}$ satisfying $\llb \bot \rrb
+\leftrightarrow \mathrm{False}$, $\llb a \to b \rrb \leftrightarrow (\llb a
+\rrb \to \llb b \rrb)$, and $\llb \Box a \rrb \leftrightarrow
+\operatorname{Cert}_{\mathcal{S}}(a)$, such that $\operatorname{Cert}_{\mathcal{S}}$ is closed
+under:
+\begin{itemize}
+  \item Modus Ponens (\code{cert\us mp}), combinator $\mathrm{S} : (a \to (b \to d)) \to
+    ((a \to b) \to (a \to d))$ (\code{cert\us s}), and hypothetical syllogism
+    (\code{cert\us trans});
+  \item Hilbert--Bernays--Lob derivability conditions: (D1) $\operatorname{Cert}_{\mathcal{S}}
+    (a) \Rightarrow \operatorname{Cert}_{\mathcal{S}}(\Box a)$, (D2) $\operatorname{Cert}_{
+    \mathcal{S}}(\Box(a \to b) \to (\Box a \to \Box b))$, and (D3) $\operatorname{Cert}_{
+    \mathcal{S}}(\Box a \to \Box\Box a)$;
+  \item Diagonalization (\code{diagFor}): for every target $e : \code{Expr}$, an expression
+    $\ell_e$ with certified implications $\ell_e \to (\Box\ell_e \to e)$ and
+    $(\Box\ell_e \to e) \to \ell_e$.
+\end{itemize}
+We say $\mathcal{S}$ is \emph{sound} if $\forall e,\, \operatorname{Cert}_{\mathcal{S}}(e)
+\Rightarrow \llb e \rrb$, and \emph{consistent} if $\neg\operatorname{Cert}_{
+\mathcal{S}}(\bot)$.
+\end{definition}
+
+To contrast Definition~\ref{def:unstratified} with universe-stratified reflection, define an
+indexed hierarchy $(\code{TowerExpr } u, \code{TowerCert } u)_{u \in \mathbb{N}}$:
+\begin{itemize}
+  \item Level $0$ has syntax $\top_0, \bot_0, a \to_0 b$ and Hilbert combinator certificates
+    $\code{axTop0}$, $\code{axK0}$, $\code{axS0}$, $\code{mp0}$;
+  \item Level $u + 1$ contains $\code{lift}(e)$ ($e : \code{TowerExpr } u$), $\bot_{u+1}$,
+    $a \to_{u+1} b$, and the \emph{stratified quotation modality} $\code{quoteBox}(e)$ for
+    strictly lower-level formulas $e : \code{TowerExpr } u$, equipped with lifted certificates,
+    $\mathrm{K}$/$\mathrm{S}$/Modus Ponens, lower-run verification
+    $\code{certQuoteLower}(e, c)$ (checking $\code{towerCheck } u\; e\; c = \mathrm{true}$),
+    the reflection axiom certificate $\code{certReflectLower}(e)$ for $\code{quoteBox}(e)
+    \to_{u+1} \code{lift}(e)$, and $\code{certExFalsoBotLift}$ for $\code{lift}(\bot_u)
+    \to_{u+1} \bot_{u+1}$.
+\end{itemize}
+Crucially, $\code{towerDenote}(u + 1, \code{quoteBox}(e)) :\Leftrightarrow (\exists c :
+\code{TowerCert } u,\, \code{towerCheck } u\; e\; c = \mathrm{true})$ refers exclusively to
+level~$u$, breaking circularity.
+
+\begin{theorem}[Self-Reflection Stratification Dichotomy]\label{thm:dichotomy}
+\leavevmode
+\begin{enumerate}
+  \item \emph{Unstratified impossibility.} Every unstratified self-reflective checker
+    $\mathcal{S}$ satisfies internalized Lob's rule: $\operatorname{Cert}_{\mathcal{S}}(\Box e
+    \to e) \Rightarrow \operatorname{Cert}_{\mathcal{S}}(e)$ (\code{internalized\us lob}).
+    Consequently, if $\mathcal{S}$ is consistent (in particular, if $\mathcal{S}$ is sound),
+    then:
+    \begin{enumerate}
+      \item[(i)] $\mathcal{S}$ cannot certify its own consistency $\Box\bot \to \bot$
+        (\code{unstratified\us cannot\us certify\us own\us consistency},
+        \code{sound\us unstratified\us cannot\us certify\us own\us consistency});
+      \item[(ii)] $\mathcal{S}$ cannot certify the local reflection schema $\Box e \to e$ for
+        all $e$ (\code{unstratified\us cannot\us certify\us reflection\us schema}).
+    \end{enumerate}
+  \item \emph{Stratified global soundness and lower-level self-verification.} For the
+    stratified tower $(\code{TowerExpr } u, \code{TowerCert } u, \code{towerCheck } u,
+    \code{towerDenote } u)$:
+    \begin{enumerate}
+      \item[(i)] \emph{Global soundness:} for every $u \in \mathbb{N}$, $e : \code{TowerExpr }
+        u$, and $c : \code{TowerCert } u$, $\code{towerCheck } u\; e\; c = \mathrm{true}
+        \Rightarrow \code{towerDenote } u\; e$ (\code{stratified\us tower\us sound});
+      \item[(ii)] \emph{Complete lower-level verification at every successor level:} for every
+        $u \in \mathbb{N}$, level $u + 1$ is consistent ($\forall c,\, \code{towerCheck }
+        (u + 1)\; \bot_{u+1}\; c = \mathrm{false}$), certifies the full reflection schema
+        $\code{quoteBox}(e) \to_{u+1} \code{lift}(e)$ for all $e : \code{TowerExpr } u$, and
+        explicitly certifies the consistency $\code{quoteBox}(\bot_u) \to_{u+1} \bot_{u+1}$ of
+        level~$u$ via certificate $\code{certLowerConsistency}(u)$
+        (\code{stratified\us tower\us certifies\us lower\us reflection\us and\us consistency}).
+    \end{enumerate}
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+For part~(1), suppose $\operatorname{Cert}_{\mathcal{S}}(\Box e \to e)$ and let $\ell :=
+\code{diagFor}(e)$. Quoting $\ell \to (\Box\ell \to e)$ via~(D1) and distributing $\Box$ twice
+via~(D2) and hypothetical syllogism certifies $\Box\ell \to (\Box\Box\ell \to \Box e)$.
+Applying combinator $\mathrm{S}$ with~(D3) ($\Box\ell \to \Box\Box\ell$) certifies $\Box\ell
+\to \Box e$, which composes with $\Box e \to e$ to yield $\operatorname{Cert}_{\mathcal{S}}
+(\Box\ell \to e)$. Modus Ponens with $(\Box\ell \to e) \to \ell$ gives $\operatorname{Cert}_{
+\mathcal{S}}(\ell)$, hence $\operatorname{Cert}_{\mathcal{S}}(\Box\ell)$ by~(D1), hence
+$\operatorname{Cert}_{\mathcal{S}}(e)$ by Modus Ponens with $\Box\ell \to e$. Setting $e =
+\bot$ immediately yields~(i) and~(ii). Notice this proof is entirely constructive and depends
+on \emph{zero} axioms in Lean~4.
+
+For part~(2)(i), we proceed by simultaneous structural induction on $u$ and $c$: at level~$0$,
+$\mathrm{K}$, $\mathrm{S}$, and Modus Ponens preserve truth in \code{Prop}; at level $u + 1$,
+$\code{liftCert}$ invokes the level-$u$ hypothesis, $\code{certQuoteLower}(e, c)$ witnesses
+$\exists c_0,\, \code{towerCheck } u\; e\; c_0 = \mathrm{true}$ directly, and
+$\code{certReflectLower}(e)$ converts any witness $\code{towerCheck } u\; e\; c_0 =
+\mathrm{true}$ into $\code{towerDenote } u\; e = \code{towerDenote } (u + 1)\; (\code{lift } e)$
+by the level-$u$ induction hypothesis! For~(2)(ii), soundness at $\bot_{u+1}$ rules out any
+accepted certificate for $\bot_{u+1}$, while composing $\code{certReflectLower}(\bot_u)$ with
+$\code{certExFalsoBotLift}$ via $\code{axKS}$ and $\code{axSS}$ constructs a valid 6-node
+certificate $\code{certLowerConsistency}(u)$ accepted by $\code{towerCheck}(u + 1)$.
+\end{proof}
+
+\section{New Open Conjectures in Analytic Proof Compression}\label{sec:conjectures}
+
+Table~\ref{tab:comparison} compares the exact minimum leaf count of cut-free Smullyan tableaux
+(Theorem~\ref{thm:smullyan}), the Analytic $\KE$ upper bound $U_{\KE}(n)$
+(Proposition~\ref{prop:ke-interval}) alongside the exact minimum Analytic $\KE$ leaf count
+computed by dynamic programming over saturated $\KE$ branches (\code{anc/verify.py}), and
+reflected kernel verification (Theorem~\ref{thm:reflection}).
+
+\begin{table}[ht]
+\centering
+\caption{Three-tier proof-size separation on $\Phi_n = \{T(R_n), F(L_n)\}$. Exact Analytic
+$\KE$ minima for $1 \le n \le 7$ match $U_{\KE}(n)$ identically ($n = 2$ closes at the root in
+$1$ leaf because $R_2 = L_2$).}\label{tab:comparison}
+\small
+\begin{tabular}{rrrrr}
+\toprule
+$n$ & Smullyan min leaves & $\KE$ bound $U_{\KE}(n)$ & $\KE$ exact min & Reflection (\code{rfl}) \\
+\midrule
+$1$  & $1$            & $1$   & $1$  & $1$ \\
+$2$  & $1$            & $2$   & $1$  & $1$ \\
+$3$  & $12$           & $4$   & $4$  & $1$ \\
+$4$  & $32$           & $8$   & $8$  & $1$ \\
+$5$  & $80$           & $12$  & $12$ & $1$ \\
+$6$  & $192$          & $16$  & $16$ & $1$ \\
+$7$  & $448$          & $24$  & $24$ & $1$ \\
+$8$  & $1{,}024$      & $32$  & $\le 32$ & $1$ \\
+$12$ & $24{,}576$     & $64$  & $\le 64$ & $1$ \\
+$20$ & $10{,}485{,}760$ & $192$ & $\le 192$ & $1$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Remarkably, exhaustive dynamic programming over all subsets of $\mathcal{P}_n$ confirms that no
+clever asymmetric sequence of subformula bivalence cuts beats the midpoint recurrence
+$U_{\KE}(n)$ for any $3 \le n \le 7$ ($4, 8, 12, 16, 24$). Because linear $\KE$ propagation can
+combine arbitrary previously guessed prefixes and suffixes along a branch, proving a matching
+\emph{lower bound} requires tracking linear $\mathbb{F}_2$-span rank growth across the restricted
+spanning family $\{\Lambda_k, \Upsilon_k\}$, motivating our two open conjectures (formalized as
+\code{Prop} benchmarks in \code{ConjecturesAndBenchmarks.lean}).
+
+\begin{conjecture}[Exact Quadratic Analytic $\KE$ Optimality Conjecture]\label{conj:ke-exact}
+For every $n \ge 3$, the minimum leaf count among all closed Analytic $\KE$ tableaux refuting
+$\Phi_n = [T(R_n), F(L_n)]$ with bivalence cuts restricted to $\mathcal{P}_n = \Sub(R_n) \cup
+\Sub(L_n)$ equals $U_{\KE}(n)$ (\code{keMidpointBound n}); in particular, every Analytic $\KE$
+refutation of $\Phi_n$ has at least $\frac{4}{9}n^2$ closed leaves when $n = 3 \cdot 2^r$.
+\end{conjecture}
+
+Define the \emph{bivalence cut depth} $\operatorname{depth}_{\mathrm{pb}}(\mathcal{T})$
+(\code{keCutDepth}) of a $\KE$ tableau $\mathcal{T}$ as the maximum number of \code{pb} nodes
+along any root-to-leaf branch ($0$ at \code{close}, unchanged across linear eliminations, and
+$1 + \max(\operatorname{depth}_{\mathrm{pb}}(\mathcal{T}_{\mathrm{L}}),
+\operatorname{depth}_{\mathrm{pb}}(\mathcal{T}_{\mathrm{R}}))$ at \code{pb}). While any binary
+branching tree satisfies $\operatorname{leaves}_{\KE}(\mathcal{T}) \le
+2^{\operatorname{depth}_{\mathrm{pb}}(\mathcal{T})}$, Conjecture~\ref{conj:ke-exact} implies a
+logarithmic lower bound on the cut depth of \emph{every} Analytic $\KE$ refutation of $\Phi_n$,
+even if super-quadratic leaf counts are permitted.
+
+\begin{conjecture}[Logarithmic Analytic Cut-Depth Lower-Bound Conjecture]\label{conj:cut-depth}
+For every $n \ge 3$ and every closed Analytic $\KE$ tableau $\mathcal{T}$ for $\Phi_n$ with cut
+pool $\mathcal{P}_n$,
+\[
+  U_{\KE}(n) \;\le\; 2^{\operatorname{depth}_{\mathrm{pb}}(\mathcal{T})}.
+\]
+Equivalently, $\operatorname{depth}_{\mathrm{pb}}(\mathcal{T}) \ge \lceil \log_2 U_{\KE}(n)
+\rceil = 2\log_2 n - O(1)$ (verified for $n = 3$ in \code{conjecture1\us upper\us verified\us n3}
+and across $3 \le n \le 7$ in Python).
+\end{conjecture}
+
+\section{Zero-Dependency Lean 4.35.0 Formalization and Trusted Base}\label{sec:lean}
+
+All machine-checked results of Sections~\ref{sec:smullyan}--\ref{sec:conjectures} are
+formalized in \code{anc/lean/} using Lean~4.35.0 core (\code{Init} only, package
+\code{ReflectiveCompression}, zero external library dependencies). Running
+\code{lake env lean AxiomAudit.lean} confirms that all 25 audited theorems depend at most on
+Lean's standard axioms (\code{propext}, \code{Classical.choice}, \code{Quot.sound}), with 6
+theorems---including \code{smullyan\us sound}, \code{ke\us sound}, \code{internalized\us lob},
+and the three unstratified impossibility theorems---depending on \emph{zero} axioms
+(\code{AxiomAudit-output.txt}). Notice that Theorem~\ref{thm:ke} formalizes Analytic $\KE$
+soundness, the $4$-leaf $n = 3$ refutation, and the exact closed form $U_{\KE}(3 \cdot 2^r) =
+4^{r+1}$, while Proposition~\ref{prop:ke-interval} is proved pen-and-paper in
+Section~\ref{sec:ke} and cross-checked computationally in \code{anc/verify.py}. The trusted
+specification definitions are \code{IffForm}, \code{evalIff}, \code{SmullyanTableau},
+\code{KETableau}, \code{AnalyticPool}, \code{normIff}, \code{UnstratifiedReflectiveChecker},
+\code{TowerExpr}, \code{TowerCert}, \code{towerCheck}, and \code{towerDenote}
+(Table~\ref{tab:lean26}).
+
+\begin{table}[ht]
+\centering
+\caption{Correspondence between mathematical results and Lean~4.35.0 declarations in
+\code{ReflectiveCompression}.}\label{tab:lean26}
+\small
+\begin{tabular}{p{0.44\textwidth}p{0.49\textwidth}}
+\toprule
+Mathematical statement & Lean~4 declaration (\code{ReflectiveCompression.*}) \\
+\midrule
+Semantic equivalence $\llb R_n \rrb_\sigma = \llb L_n \rrb_\sigma$ & \code{eval\us rightFrom\us eq\us leftPrefix} \\
+Smullyan tableau soundness \& $n = 1, 2$ leaves & \code{smullyan\us sound}, \code{leafCount\us n1\us n2} \\
+Theorem~\ref{thm:smullyan}(2) ($n 2^{n-1}$ upper bound) & \code{smullyan\us upper\us bound\us exact} \\
+Lemma~\ref{lem:disjoint} (compound disjointness, $n \ge 3$) & \code{not\us both\us rsub\us lsub\us compound} \\
+Untagged routing \& left-inverse decoding & \code{route\us to\us sound\us closed\us leaf}, \code{decodePair\us reconstructs\us at\us routed\us leaf} \\
+Theorem~\ref{thm:smullyan}(3) (exact $n 2^{n-1}$ min leaves) & \code{smullyan\us lower\us bound\us exact}, \code{smullyan\us exact\us min\us leaves} \\
+Theorem~\ref{thm:ke}(1)--(3) ($\KE$ soundness, $n=3$, $\frac{4}{9}n^2$) & \code{ke\us sound}, \code{keTableauN3\us leafCount\us lt\us smullyan}, \code{keMidpointBound\us three\us pow\us two} \\
+Theorem~\ref{thm:reflection}(1) (\code{normIff} reflection rule) & \code{evalXorList\us symDiff}, \code{normIff\us denote}, \code{reflect\us iff\us eq} \\
+Theorem~\ref{thm:reflection}(2)--(3) ($n = 20$ \code{rfl} \& all-$n$ form) & \code{reflected\us associativity\us n20}, \code{normIff\us right\us eq\us left} \\
+Theorem~\ref{thm:dichotomy}(1) (unstratified impossibility) & \code{internalized\us lob}, \code{unstratified\us cannot\us certify\us own\us consistency}, \code{unstratified\us cannot\us certify\us reflection\us schema} \\
+Theorem~\ref{thm:dichotomy}(2) (stratified tower soundness) & \code{stratified\us tower\us sound}, \code{stratified\us tower\us certifies\us lower\us reflection\us and\us consistency} \\
+Conjectures~\ref{conj:ke-exact} \& \ref{conj:cut-depth} ($n = 3$ check) & \code{AnalyticKEExact\allowbreak QuadraticConjecture}, \code{AnalyticKEMinCut\allowbreak DepthConjecture}, \code{conjecture1\us upper\us verified\us n3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{thebibliography}{11}
+
+\bibitem{Boutin1997}
+S.~Boutin,
+\emph{Using reflection to build efficient and certified decision procedures},
+in Theoretical Aspects of Computer Software (TACS 1997), Lecture Notes in Computer Science, vol.~1281, Springer, Berlin, 1997, pp.~515--529,
+doi:10.1007/BFb0014565.
+
+\bibitem{CookReckhow1979}
+S.~A.~Cook and R.~A.~Reckhow,
+\emph{The Relative Efficiency of Propositional Proof Systems},
+Journal of Symbolic Logic \textbf{44} (1979), no.~1, 36--50,
+doi:10.2307/2273702.
+
+\bibitem{DAgostino1992}
+M.~D'Agostino,
+\emph{Are tableaux an improvement on truth-tables?},
+Journal of Logic, Language and Information \textbf{1} (1992), no.~3, 235--252,
+doi:10.1007/BF00156916.
+
+\bibitem{DAgostinoMondadori1994}
+M.~D'Agostino and M.~Mondadori,
+\emph{The Taming of the Cut. Classical Refutations with Analytic Cut},
+Journal of Logic and Computation \textbf{4} (1994), no.~3, 285--319,
+doi:10.1093/logcom/4.3.285.
+
+\bibitem{DavisSchwartz1979}
+M.~Davis and J.~T.~Schwartz,
+\emph{Metamathematical extensibility for theorem verifiers and proof-checkers},
+Computers and Mathematics with Applications \textbf{5} (1979), no.~3, 217--230,
+doi:10.1016/0898-1221(79)90044-0.
+
+\bibitem{Feferman1962}
+S.~Feferman,
+\emph{Transfinite recursive progressions of axiomatic theories},
+Journal of Symbolic Logic \textbf{27} (1962), no.~3, 259--316,
+doi:10.2307/2964649.
+
+\bibitem{Godel1931}
+K.~Godel,
+\emph{Uber formal unentscheidbare Satze der Principia Mathematica und verwandter Systeme I},
+Monatshefte fur Mathematik und Physik \textbf{38} (1931), 173--198,
+doi:10.1007/BF01700692.
+
+\bibitem{GregoireMahboubi2005}
+B.~Gregoire and A.~Mahboubi,
+\emph{Proving Equalities in a Commutative Ring Done Right in Coq},
+in Theorem Proving in Higher Order Logics (TPHOLs 2005), Lecture Notes in Computer Science, vol.~3603, Springer, Berlin, 2005, pp.~98--113,
+doi:10.1007/11541868\_7.
+
+\bibitem{Lob1955}
+M.~H.~Lob,
+\emph{Solution of a problem of Leon Henkin},
+Journal of Symbolic Logic \textbf{20} (1955), no.~2, 115--118,
+doi:10.2307/2266895.
+
+\bibitem{Smullyan1968}
+R.~M.~Smullyan,
+\emph{First-Order Logic},
+Ergebnisse der Mathematik und ihrer Grenzgebiete, vol.~43, Springer, Berlin, 1968,
+doi:10.1007/978-3-642-86718-7.
+
+\bibitem{Urquhart1987}
+A.~Urquhart,
+\emph{Hard examples for resolution},
+Journal of the Association for Computing Machinery \textbf{34} (1987), no.~1, 209--219,
+doi:10.1145/7531.8928.
+
+\end{thebibliography}
+
+\end{document}

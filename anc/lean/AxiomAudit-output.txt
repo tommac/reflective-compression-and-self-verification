@@ -1,0 +1,28 @@
+'ReflectiveCompression.eval_rightFrom_eq_leftPrefix' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.smullyan_sound' does not depend on any axioms
+'ReflectiveCompression.leafCount_n1_n2' does not depend on any axioms
+'ReflectiveCompression.smullyan_upper_bound_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.not_both_rsub_lsub_compound' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.route_to_sound_closed_leaf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.decodePair_reconstructs_at_routed_leaf' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'ReflectiveCompression.nodup_subset_length_le' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.smullyan_lower_bound_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.smullyan_exact_min_leaves' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.ke_sound' does not depend on any axioms
+'ReflectiveCompression.keTableauN3_leafCount_lt_smullyan' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.keMidpointBound_three_pow_two' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.evalXorList_symDiff' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.normIff_denote' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.reflect_iff_eq' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.reflected_associativity_n20' depends on axioms: [propext, Classical.choice, Quot.sound]
+'ReflectiveCompression.normIff_right_eq_left' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.internalized_lob' does not depend on any axioms
+'ReflectiveCompression.unstratified_cannot_certify_own_consistency' does not depend on any axioms
+'ReflectiveCompression.sound_unstratified_cannot_certify_own_consistency' does not depend on any axioms
+'ReflectiveCompression.unstratified_cannot_certify_reflection_schema' does not depend on any axioms
+'ReflectiveCompression.stratified_tower_sound' depends on axioms: [propext, Quot.sound]
+'ReflectiveCompression.stratified_tower_certifies_lower_reflection_and_consistency' depends on axioms: [propext,
+ Quot.sound]
+'ReflectiveCompression.conjecture1_upper_verified_n3' depends on axioms: [propext]

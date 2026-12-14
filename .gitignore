@@ -1,0 +1,10 @@
+/*.aux
+/*.log
+/*.out
+/*.toc
+/*.synctex.gz
+/.lake/
+/anc/lean/.lake/
+__pycache__/
+*.pyc
+.DS_Store

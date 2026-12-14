@@ -1,0 +1,7 @@
+name = "ReflectiveCompression"
+version = "1.0.0"
+srcDir = "anc/lean"
+defaultTargets = ["ReflectiveCompression"]
+
+[[lean_lib]]
+name = "ReflectiveCompression"

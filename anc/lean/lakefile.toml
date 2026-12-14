@@ -1,0 +1,6 @@
+name = "reflective-compression"
+version = "0.1.0"
+defaultTargets = ["ReflectiveCompression"]
+
+[[lean_lib]]
+name = "ReflectiveCompression"

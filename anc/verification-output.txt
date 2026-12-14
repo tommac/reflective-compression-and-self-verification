@@ -1,0 +1,2 @@
+$ python3 anc/verify.py
+PASS: Reflective Proof Compression verification suite passed all exact n*2^(n-1) Smullyan tableau, quadratic Analytic KE, computational reflection, and stratified self-verification checks.

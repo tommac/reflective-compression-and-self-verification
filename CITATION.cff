@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite the paper."
+title: "Reflective Proof Compression and Self-Verification: Exact $n 2^{n-1}$ Analytic Tableau Separation, Divide-and-Conquer Subformula Cuts, and Stratified Checkers in Lean 4"
+version: "1.0.0"
+repository-code: "https://github.com/tommac/reflective-compression-and-self-verification"
+license: CC-BY-4.0
+authors:
+  - family-names: "Maciejewski"
+    given-names: "Tom"
+    orcid: "https://orcid.org/0009-0004-5702-5302"
+doi: "10.5281/zenodo.25213793"
+keywords:
+  - "proof complexity"
+  - "analytic tableaux"
+  - "KE system"
+  - "computational reflection"
+  - "Lob's theorem"
+  - "universe stratification"
+  - "Lean 4"
+  - "formal verification"
+preferred-citation:
+  type: generic
+  title: "Reflective Proof Compression and Self-Verification: Exact $n 2^{n-1}$ Analytic Tableau Separation, Divide-and-Conquer Subformula Cuts, and Stratified Checkers in Lean 4"
+  authors:
+    - family-names: "Maciejewski"
+      given-names: "Tom"
+      orcid: "https://orcid.org/0009-0004-5702-5302"
+  year: 2026
+  notes: "Preprint"
+  doi: "10.5281/zenodo.25213793"
